@@ -125,14 +125,18 @@ The build also sets these labels:
 
 ## CI
 
-`.github/workflows/build.yml` runs these jobs on `ubuntu-latest`:
+`.github/workflows/ci.yml` runs these jobs on `ubuntu-latest`. All but `changes`, `build` and `publish` call shared workflows in srobroek/ci-workflows:
 
 | Job | Runs on | Does |
 | --- | --- | --- |
-| `lint` | every event | actionlint, hadolint, shellcheck and zizmor |
+| `changes` | every event | local job: the plan of which jobs below this event runs |
+| `lint` | pull requests, merge groups, pushes, the schedule and dispatches | hadolint and shellcheck, through `just lint` |
+| `security` | the same | actionlint, the SHA-pin check and `trivy config` on the Containerfile |
+| `supply-chain` | the same | osv-scanner and zizmor |
+| `secrets-scan` | the same | gitleaks |
 | `build` | pull requests and merge groups | build, smoke test, Trivy scan and SBOM. No push and no write permission |
 | `publish` | a push to `main`, the Monday schedule and a dispatch on `main` | the steps of `build`, then a push to GHCR and the build provenance attestation |
-| `ci-gate` | every event | passes when every other job passed or skipped. The one required check |
+| `ci-gate` | every event | passes when every selected job passed and every other job was skipped. It fails on a draft. The one required check is `ci-gate / verdict` |
 
 Only `publish` has `packages: write`, `id-token: write` and `attestations: write`.
 

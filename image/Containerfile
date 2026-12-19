@@ -1,5 +1,5 @@
 # gh-runner-pool runner image: myoung34/github-runner plus a system-wide toolchain.
-# CI (.github/workflows/build.yml, scripts/build.sh) builds it with podman
+# CI (.github/workflows/ci.yml, scripts/build.sh) builds it with podman
 # (--format docker, which keeps SHELL) and publishes it to
 # ghcr.io/sjors-agentic/gh-runner-pool-image. The pool hosts pull a pinned digest and
 # tag it localhost/gh-runner-pool:latest. README.md lists every tool and version.

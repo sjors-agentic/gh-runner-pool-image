@@ -5,7 +5,7 @@
 - `image/Containerfile`: the runner image, on `docker.io/myoung34/github-runner:ubuntu-noble`, pinned by digest.
 - `image/mise.toml`: the toolchain that `mise install --system` bakes into the image.
 - `scripts/*.sh`: Bash 5 scripts that build, smoke-test, scan and publish the image with podman.
-- `.github/workflows/build.yml`: the one workflow, on GitHub-hosted `ubuntu-latest`.
+- `.github/workflows/ci.yml`: the one workflow, on GitHub-hosted `ubuntu-latest`.
 - `mise.toml`: the CI tools (actionlint, hadolint, shellcheck, zizmor, Trivy), installed with `jdx/mise-action`.
 - `renovate.json`: extends the org preset `sjors-agentic/renovate-config`.
 

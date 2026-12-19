@@ -1,0 +1,196 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+#
+# Checks the repository and builds the pool runner image (image/) on a GitHub-hosted runner.
+# Pull requests and merge groups lint, scan and build and smoke-test the image, with no push
+# and no write grants. A push to main, the weekly schedule and a dispatch on main also scan
+# the image, publish it to GHCR and attest the build provenance. The image stays on hosted
+# runners: the pool runs this image, so it cannot build it, and the publish needs Docker and
+# write grants. sjors-agentic has no pool, so no job is routed. The required check is
+# "ci-gate / verdict".
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * 1" # Mondays, UTC: picks up Rust stable and a fresh build
+  workflow_dispatch:
+
+permissions: {}
+
+# A new push cancels the pull request's older run. Runs on main and in the merge queue finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: localhost/gh-runner-pool-image:ci
+  REPOSITORY: ghcr.io/sjors-agentic/gh-runner-pool-image
+
+jobs:
+  # One boolean per gated job. The image jobs run on different events: build on pull requests
+  # and merge groups, publish on main, the schedule and dispatches on main. plan.yml has no ref
+  # filter, so the plan stays here: a dispatch on another ref must not publish or fail the gate.
+  changes:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          build=false publish=false
+          case "$EVENT" in
+            pull_request | merge_group) build=true ;;
+            *) if [ "$REF" = refs/heads/main ]; then publish=true; fi ;;
+          esac
+          plan='{"lint":true,"security":true,"supply-chain":true,"secrets-scan":true,"build":'"$build"',"publish":'"$publish"'}'
+          echo "$plan"
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+
+  # hadolint and shellcheck, through `just lint`. actionlint runs in `security` and zizmor in
+  # `supply-chain`.
+  lint:
+    needs: changes
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan).lint }}
+    permissions:
+      contents: read
+    uses: srobroek/ci-workflows/.github/workflows/lint.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    with:
+      recipe: lint
+      install-args: aqua:hadolint/hadolint aqua:koalaman/shellcheck
+      timeout-minutes: 10
+
+  security:
+    needs: changes
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan).security }}
+    permissions:
+      contents: read
+      actions: read
+    uses: srobroek/ci-workflows/.github/workflows/security.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    with:
+      sarif: false
+
+  supply-chain:
+    needs: changes
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan)['supply-chain'] }}
+    permissions:
+      contents: read
+    uses: srobroek/ci-workflows/.github/workflows/supply-chain.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    with:
+      sarif: false
+      # The old lint job failed on any zizmor finding, on every run.
+      mode: full
+      severity: low
+      # The repository's dependency graph is off (its SBOM API returns 404), so the review
+      # action gets a 403. Turn the graph on in the repository settings, then remove this line.
+      dependency-review: "off"
+
+  secrets-scan:
+    needs: changes
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan)['secrets-scan'] }}
+    permissions:
+      contents: read
+    uses: srobroek/ci-workflows/.github/workflows/secrets-scan.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    with:
+      sarif: false
+
+  # Local: the image build needs podman and a Containerfile; no shared block builds a container.
+  # Pull requests and merge groups: build and smoke-test, no push and no write grants.
+  build:
+    needs: changes
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan).build }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.11
+          install_args: aqua:aquasecurity/trivy
+      - run: podman --version && df -h /
+      - run: scripts/build.sh "$IMAGE"
+      - run: scripts/smoke-test.sh "$IMAGE"
+      - run: scripts/scan.sh "$IMAGE" scan
+      - run: podman image inspect --format 'size={{.Size}}' "$IMAGE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: scan
+          path: scan/
+          if-no-files-found: ignore
+
+  # Local: it pushes to GHCR and attests the provenance, which needs Docker and write grants.
+  # main, schedule and dispatch: the same build and smoke test, then publish and attest.
+  publish:
+    needs: changes
+    if: ${{ !cancelled() && fromJSON(needs.changes.outputs.plan).publish }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.11
+          install_args: aqua:aquasecurity/trivy
+      - run: podman --version && df -h /
+      - run: scripts/build.sh "$IMAGE"
+      - run: scripts/smoke-test.sh "$IMAGE"
+      - run: scripts/scan.sh "$IMAGE" scan
+      - run: podman image inspect --format 'size={{.Size}}' "$IMAGE"
+      # podman and actions/attest-build-provenance share the Docker config file.
+      - name: Log in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          auth="$HOME/.docker/config.json"
+          mkdir -p "$(dirname "$auth")"
+          echo "REGISTRY_AUTH_FILE=$auth" >> "$GITHUB_ENV"
+          podman login --authfile "$auth" ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+      - id: push
+        run: scripts/publish.sh "$IMAGE" "$REPOSITORY"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REPOSITORY }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: scan
+          path: scan/
+          if-no-files-found: ignore
+      - name: Log out of GHCR
+        if: always()
+        run: podman logout --authfile "$HOME/.docker/config.json" ghcr.io || true
+
+  # The one required check. It fails on a draft, and unless every selected job passed.
+  ci-gate:
+    if: ${{ always() }}
+    needs: [changes, lint, security, supply-chain, secrets-scan, build, publish]
+    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    with:
+      needs: ${{ toJSON(needs) }}
+      plan: ${{ needs.changes.outputs.plan }}
