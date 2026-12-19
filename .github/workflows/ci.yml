@@ -32,46 +32,29 @@ env:
   REPOSITORY: ghcr.io/sjors-agentic/gh-runner-pool-image
 
 jobs:
-  # One boolean per gated job. The image jobs run on different events: build on pull requests
-  # and merge groups, publish on main, the schedule and dispatches on main.
-  changes:
-    name: plan
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    outputs:
-      plan: ${{ steps.plan.outputs.plan }}
-    steps:
-      - id: plan
-        env:
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-        run: |
-          set -euo pipefail
-          build=false publish=false
-          case "$EVENT" in
-            pull_request | merge_group) build=true ;;
-            *) if [ "$REF" = refs/heads/main ]; then publish=true; fi ;;
-          esac
-          plan='{"lint":true,"security":true,"supply-chain":true,"secrets-scan":true,"build":'"$build"',"publish":'"$publish"'}'
-          echo "$plan"
-          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+  # Which lanes this event runs (.github/ci-lanes.yml): build on pull requests and merge groups,
+  # publish on push, schedule and dispatch. Nothing here is routed, so no selector runs.
+  plan:
+    permissions:
+      contents: read
+    uses: srobroek/ci-workflows/.github/workflows/plan.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
 
   # hadolint and shellcheck, through `just lint`. actionlint runs in `security` and zizmor in
   # `supply-chain`.
   lint:
-    needs: changes
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan).lint }}
+    needs: plan
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.lanes).lint }}
     permissions:
       contents: read
     uses: srobroek/ci-workflows/.github/workflows/lint.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
     with:
       recipe: lint
-      install-args: just aqua:hadolint/hadolint aqua:koalaman/shellcheck
+      install-args: aqua:hadolint/hadolint aqua:koalaman/shellcheck
+      timeout-minutes: 10
 
   security:
-    needs: changes
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan).security }}
+    needs: plan
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.lanes).security }}
     permissions:
       contents: read
       actions: read
@@ -80,20 +63,23 @@ jobs:
       sarif: false
 
   supply-chain:
-    needs: changes
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan)['supply-chain'] }}
+    needs: plan
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.lanes)['supply-chain'] }}
     permissions:
       contents: read
     uses: srobroek/ci-workflows/.github/workflows/supply-chain.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
     with:
       sarif: false
+      # The old lint job failed on any zizmor finding, on every run.
+      mode: full
+      severity: low
       # The repository's dependency graph is off (its SBOM API returns 404), so the review
       # action gets a 403. Turn the graph on in the repository settings, then remove this line.
       dependency-review: "off"
 
   secrets-scan:
-    needs: changes
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan)['secrets-scan'] }}
+    needs: plan
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.lanes)['secrets-scan'] }}
     permissions:
       contents: read
     uses: srobroek/ci-workflows/.github/workflows/secrets-scan.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
@@ -103,8 +89,8 @@ jobs:
   # Local: the image build needs podman and a Containerfile; no shared block builds a container.
   # Pull requests and merge groups: build and smoke-test, no push and no write grants.
   build:
-    needs: changes
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan).build }}
+    needs: plan
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.lanes).build }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -132,8 +118,8 @@ jobs:
   # Local: it pushes to GHCR and attests the provenance, which needs Docker and write grants.
   # main, schedule and dispatch: the same build and smoke test, then publish and attest.
   publish:
-    needs: changes
-    if: ${{ !cancelled() && fromJSON(needs.changes.outputs.plan).publish }}
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.lanes).publish && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -183,9 +169,10 @@ jobs:
   # The one required check. It fails on a draft, and unless every selected job passed.
   ci-gate:
     if: ${{ always() }}
-    needs: [changes, lint, security, supply-chain, secrets-scan, build, publish]
+    needs: [plan, lint, security, supply-chain, secrets-scan, build, publish]
     permissions: {}
     uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
     with:
       needs: ${{ toJSON(needs) }}
-      plan: ${{ needs.changes.outputs.plan }}
+      plan: ${{ needs.plan.outputs.lanes }}
+      planner: plan

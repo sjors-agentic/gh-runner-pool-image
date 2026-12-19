@@ -1,0 +1,19 @@
+# Lanes of ci.yml for the shared plan.yml. A lane name is the job id in ci.yml. sjors-agentic has
+# no pool, so every lane is hosted and no selector runs.
+---
+lanes:
+  lint: {class: hosted}
+  security: {class: hosted}
+  supply-chain: {class: hosted}
+  secrets-scan: {class: hosted}
+  # Pull requests and merge groups: build and smoke test, no push and no write grants.
+  build:
+    class: hosted
+    requires: [docker]
+    events: [pull_request, merge_group]
+  # Push, schedule and dispatch: the same build, then the GHCR push and the attestation.
+  # ci.yml also limits the job to refs/heads/main.
+  publish:
+    class: hosted
+    requires: [docker, packages, id-token, attestations]
+    events: [push, schedule, workflow_dispatch]
