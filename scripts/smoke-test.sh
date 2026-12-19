@@ -21,6 +21,12 @@ podman=${PODMAN:-podman}
     check mise --version
     check node --version
     check cargo --version
+    check git --version
+    # Hosted ubuntu-24.04 ships git from ppa:git-core/ppa; noble itself has 2.43,
+    # and tests that read git with hardening need 2.45 or newer.
+    git_version=$(git --version | awk "{print \$3}")
+    [[ $(printf "%s\n2.45\n" "$git_version" | sort -V | head -n1) == 2.45 ]] \
+      || { echo "smoke: git $git_version is older than 2.45" >&2; exit 1; }
     check uv --version
     check google-chrome --version
     chrome=$(readlink -f "$(command -v google-chrome)")

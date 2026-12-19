@@ -1,0 +1,2 @@
+# The first commit of PR 3 named an ARG with KEY in it; the commit holds a public PPA signing-key fingerprint, not a secret.
+2550a48c7fe667639139052a0c8d1d0b00ca0032:image/Containerfile:generic-api-key:26
