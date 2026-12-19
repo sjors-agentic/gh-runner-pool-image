@@ -6,7 +6,7 @@
 [tools]
 uv = "0.13.17"           # aqua:astral-sh/uv (uv and uvx)
 # 26 first: PATH has the first version. 24.24.0 is for setup-node `24` (tool cache)
-# and sjors-pf/cashback-app's mise.toml.
+# and for repos that pin Node 24.
 node = ["26.15.0", "24.24.0"] # core:node, current LTS and the previous one
 "npm:corepack" = "0.37.0" # Node 25+ no longer bundles corepack; pnpm comes through it
 go = "1.27.5"            # core:go
@@ -30,4 +30,4 @@ gitleaks = "8.30.1"      # aqua:gitleaks/gitleaks
 osv-scanner = "2.7.1"    # aqua:google/osv-scanner
 trivy = "0.77.0"         # aqua:aquasecurity/trivy
 buf = "1.75.0"           # aqua:bufbuild/buf
-terraform = "1.15.1"     # aqua:hashicorp/terraform, engraphy/ai-sde's .terraform-version
+terraform = "1.15.1"     # aqua:hashicorp/terraform, the version repos pin in .terraform-version

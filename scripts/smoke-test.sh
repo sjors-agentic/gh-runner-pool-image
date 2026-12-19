@@ -24,7 +24,8 @@ podman=${PODMAN:-podman}
     check uv --version
     check google-chrome --version
     chrome=$(readlink -f "$(command -v google-chrome)")
-    missing=$(ldd "$chrome" | grep "not found" || true)
+    deps=$(ldd "$chrome")
+    missing=$(grep "not found" <<<"$deps" || true)
     [[ -z $missing ]] || { echo "smoke: $chrome misses libraries: $missing" >&2; exit 1; }
     echo "smoke: ldd $chrome: no missing libraries"
     d=$(mktemp -d)

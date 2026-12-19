@@ -48,8 +48,8 @@ RUN [[ $(id -u runner) == 1001 ]] \
 
 # Ubuntu packages from the noble archive of the base image's date: build tools,
 # protoc, the libraries Chrome for Testing links (the noble names of its deb.deps),
-# and the Tauri webkit/GTK libraries, patchelf and xvfb that platevault's
-# scripts/install-tauri-linux-deps.sh installs. With them present, a job's
+# and the Tauri webkit/GTK libraries, patchelf and xvfb that the Tauri apps'
+# Linux dependency scripts install. With them present, a job's
 # `apt-get install` of the same packages only runs `apt-get update`. The lists
 # stay, as in the base image, so `sudo apt-get install` works without an update.
 RUN apt-get update \
