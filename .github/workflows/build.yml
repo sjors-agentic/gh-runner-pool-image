@@ -63,7 +63,7 @@ jobs:
         with:
           version: 2026.12.11
           install_args: aqua:aquasecurity/trivy
-      - run: scripts/ci-podman-storage.sh
+      - run: podman --version && df -h /
       - run: scripts/build.sh "$IMAGE"
       - run: scripts/smoke-test.sh "$IMAGE"
       - run: scripts/scan.sh "$IMAGE" scan
@@ -93,7 +93,7 @@ jobs:
         with:
           version: 2026.12.11
           install_args: aqua:aquasecurity/trivy
-      - run: scripts/ci-podman-storage.sh
+      - run: podman --version && df -h /
       - run: scripts/build.sh "$IMAGE"
       - run: scripts/smoke-test.sh "$IMAGE"
       - run: scripts/scan.sh "$IMAGE" scan

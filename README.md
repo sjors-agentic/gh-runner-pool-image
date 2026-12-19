@@ -90,6 +90,8 @@ The hosts start each container with `--userns=keep-id:uid=1001,gid=1001`. That u
 
 The variables in the Source column are `ARG`s in `image/Containerfile`. The base image also provides `git`, `curl`, `gcc`, `make`, `python3` and `zstd`. Its apt `node`, `jq` and `gh` come after the mise tools on `PATH`.
 
+The image is 7.38 GB: `podman image inspect --format '{{.Size}}'` printed 7377112297 for the build of 2026-12-19.
+
 The apt lists stay in the image, so a job's `sudo apt-get install` of a baked package works without `apt-get update`.
 
 **Rust.** Each build installs the current `stable` release. A job that asks for `stable`, or for 1.99.0, finds it installed. A job that asks for any other version downloads it. The build log prints the resolved stable version.
@@ -140,7 +142,6 @@ The scripts in `scripts/` hold the steps:
 - `smoke-test.sh <ref>` starts the image with the user flags of the pool hosts. It checks uid and gid 1001, `sudo -n true`, mise, node, cargo, uv, `google-chrome` with no missing `ldd` libraries, and `setfacl`.
 - `scan.sh <ref> <dir>` writes the Trivy report, an SPDX SBOM and a findings table. The `scan` artifact of each run holds them.
 - `publish.sh <ref> <repository>` pushes the tags and prints the digest.
-- `ci-podman-storage.sh` moves podman's storage to the runner's `/mnt` disk.
 
 The scan reports findings and does not fail the build. The base image carries findings without a fix, and the weekly build must still publish.
 
