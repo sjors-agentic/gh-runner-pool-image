@@ -1,0 +1,138 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+#
+# Builds the pool runner image (image/) on a GitHub-hosted runner and smoke-tests it.
+# Pull requests and merge groups stop there. A push to main, the weekly schedule and a
+# dispatch on main also scan, publish to GHCR and attest the build provenance. The
+# image stays on hosted runners: the pool runs this image, so it cannot build it.
+name: build
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * 1" # Mondays, UTC: picks up Rust stable and a fresh build
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IMAGE: localhost/gh-runner-pool-image:ci
+  REPOSITORY: ghcr.io/sjors-agentic/gh-runner-pool-image
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.11
+          install_args: aqua:rhysd/actionlint aqua:hadolint/hadolint aqua:koalaman/shellcheck aqua:zizmorcore/zizmor
+      - name: actionlint
+        run: actionlint
+      - name: hadolint
+        run: hadolint image/Containerfile
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+      - name: zizmor
+        run: zizmor --offline .github/workflows
+
+  # Pull requests and merge groups: build and smoke-test, no push and no write grants.
+  build:
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.11
+          install_args: aqua:aquasecurity/trivy
+      - run: podman --version && df -h /
+      - run: scripts/build.sh "$IMAGE"
+      - run: scripts/smoke-test.sh "$IMAGE"
+      - run: scripts/scan.sh "$IMAGE" scan
+      - run: podman image inspect --format 'size={{.Size}}' "$IMAGE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: scan
+          path: scan/
+          if-no-files-found: ignore
+
+  # main, schedule and dispatch: the same build and smoke test, then publish and attest.
+  publish:
+    if: github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.11
+          install_args: aqua:aquasecurity/trivy
+      - run: podman --version && df -h /
+      - run: scripts/build.sh "$IMAGE"
+      - run: scripts/smoke-test.sh "$IMAGE"
+      - run: scripts/scan.sh "$IMAGE" scan
+      - run: podman image inspect --format 'size={{.Size}}' "$IMAGE"
+      # podman and actions/attest-build-provenance share the Docker config file.
+      - name: Log in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          auth="$HOME/.docker/config.json"
+          mkdir -p "$(dirname "$auth")"
+          echo "REGISTRY_AUTH_FILE=$auth" >> "$GITHUB_ENV"
+          podman login --authfile "$auth" ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+      - id: push
+        run: scripts/publish.sh "$IMAGE" "$REPOSITORY"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REPOSITORY }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: scan
+          path: scan/
+          if-no-files-found: ignore
+      - name: Log out of GHCR
+        if: always()
+        run: podman logout --authfile "$HOME/.docker/config.json" ghcr.io || true
+
+  # The one required check.
+  ci-gate:
+    if: always()
+    needs: [lint, build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
+          allowed-skips: build, publish

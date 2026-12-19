@@ -1,0 +1,146 @@
+# gh-runner-pool runner image: myoung34/github-runner plus a system-wide toolchain.
+# CI (.github/workflows/build.yml, scripts/build.sh) builds it with podman
+# (--format docker, which keeps SHELL) and publishes it to
+# ghcr.io/sjors-agentic/gh-runner-pool-image. The pool hosts pull a pinned digest and
+# tag it localhost/gh-runner-pool:latest. README.md lists every tool and version.
+#
+# BASE_IMAGE is the pin. Renovate bumps its digest.
+ARG BASE_IMAGE=docker.io/myoung34/github-runner:ubuntu-noble@sha256:bd30ba03a9c499ffbbf85c14273b5293914946bdcf4005b56d7ebd7d54bdf2cc
+FROM ${BASE_IMAGE}
+
+ARG MISE_VERSION=2026.12.11
+ARG MISE_SHA256=5096d3136955bbb50a224aae8eb98672f2063600883ecde30a6e707215745b11
+ARG PNPM_VERSION=12.30.1
+# Chrome for Testing from the googlechromelabs.github.io/chrome-for-testing list.
+# Google publishes no checksums, so the SHA-256 is of the zip as fetched at the bump.
+ARG CHROME_VERSION=159.0.8154.112
+ARG CHROME_SHA256=6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb
+# uv-managed CPython, and checkov as a uv tool on the first of them.
+ARG PYTHON_VERSIONS="3.12.16 3.13.18"
+ARG CHECKOV_VERSION=3.4.15
+# rustup toolchains besides stable: scripts/build.sh passes RUST_EXTRA_TOOLCHAINS.
+ARG RUST_EXTRA_TOOLCHAINS=
+
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+# Jobs run as runner (uid 1001, gid 1001, HOME /home/runner), like GitHub-hosted
+# runners. Its rustup, cargo and corepack homes live under that home, and it owns
+# them and the mise installs, so a job installs toolchains, npm globals and
+# corepack shims without sudo. uv finds the image's Pythons in
+# UV_PYTHON_INSTALL_DIR; CHROME_BIN is where hosted runners point it too.
+ENV RUSTUP_HOME=/home/runner/.rustup \
+    CARGO_HOME=/home/runner/.cargo \
+    COREPACK_HOME=/home/runner/.cache/node/corepack \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    UV_PYTHON_INSTALL_DIR=/usr/local/share/uv/python \
+    CHROME_BIN=/usr/local/bin/google-chrome
+
+# The base image has runner as uid 1001 in group runner (gid 121), and in the sudo
+# and docker groups. Move the group to gid 1001, regroup its files, and grant
+# passwordless sudo in sudoers.d.
+RUN [[ $(id -u runner) == 1001 ]] \
+ && ! getent group 1001 >/dev/null \
+ && old_gid=$(id -g runner) \
+ && groupmod -g 1001 runner \
+ && find / -xdev -gid "$old_gid" -exec chgrp -h runner {} + \
+ && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner \
+ && chmod 0440 /etc/sudoers.d/runner \
+ && visudo -cq
+
+# Ubuntu packages from the noble archive of the base image's date: build tools,
+# protoc, the libraries Chrome for Testing links (the noble names of its deb.deps),
+# and the Tauri webkit/GTK libraries, patchelf and xvfb that the Tauri apps'
+# Linux dependency scripts install. With them present, a job's
+# `apt-get install` of the same packages only runs `apt-get update`. The lists
+# stay, as in the base image, so `sudo apt-get install` works without an update.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      build-essential pkg-config libssl-dev protobuf-compiler acl \
+      ca-certificates fonts-liberation libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
+      libatspi2.0-0t64 libcairo2 libcups2t64 libcurl4t64 libdbus-1-3 libexpat1 libgbm1 \
+      libglib2.0-0t64 libgtk-3-0t64 libnspr4 libnss3 libpango-1.0-0 libudev1 libvulkan1 \
+      libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 \
+      libxrandr2 wget xdg-utils \
+      libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
+      patchelf xvfb \
+ && apt-get clean
+
+# google-chrome on PATH, as on hosted runners: workflows that look for it skip
+# their own Chrome download.
+RUN curl -fsSL -o /tmp/chrome.zip \
+      "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip" \
+ && echo "${CHROME_SHA256}  /tmp/chrome.zip" | sha256sum -c - \
+ && install -d /opt/chrome-for-testing \
+ && unzip -q /tmp/chrome.zip -d /opt/chrome-for-testing \
+ && mv /opt/chrome-for-testing/chrome-linux64 "/opt/chrome-for-testing/${CHROME_VERSION}" \
+ && ln -s "/opt/chrome-for-testing/${CHROME_VERSION}/chrome" /usr/local/bin/google-chrome \
+ && ! ldd "/opt/chrome-for-testing/${CHROME_VERSION}/chrome" | grep 'not found' \
+ && rm /tmp/chrome.zip
+
+RUN curl -fsSL -o /usr/local/bin/mise \
+      "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-x64" \
+ && echo "${MISE_SHA256}  /usr/local/bin/mise" | sha256sum -c - \
+ && chmod 0755 /usr/local/bin/mise
+
+# Tools land in /usr/local/share/mise/installs, which a job's own mise also finds.
+# /etc/profile.d/gh-runner-pool.sh puts them on PATH: bin/ghr-run sources it
+# before it starts the runner, so jobs and hooks inherit it, and login shells read it.
+# Only PATH is exported; `mise env` would also pin RUSTUP_TOOLCHAIN. The chown is in
+# the same step as the install, so the image holds one copy of the toolchains.
+# --no-bin keeps the uv Pythons off PATH, so python3.12 stays the system one.
+COPY mise.toml /etc/mise/config.toml
+RUN mise install --system \
+ && printf 'export PATH=%s:$PATH\n' "$(mise bin-paths | paste -sd:)" > /etc/profile.d/gh-runner-pool.sh \
+ && . /etc/profile.d/gh-runner-pool.sh \
+ && corepack enable --install-directory /usr/local/bin pnpm \
+ && uv python install --no-bin ${PYTHON_VERSIONS} \
+ && UV_TOOL_DIR=/usr/local/share/uv/tools UV_TOOL_BIN_DIR=/usr/local/bin \
+      uv tool install --python "${PYTHON_VERSIONS%% *}" "checkov==${CHECKOV_VERSION}" \
+ && chown -R runner:runner /usr/local/share/mise /usr/local/share/uv /home/runner \
+ && rm -rf /root/.cache /root/.local/share/mise /tmp/*
+
+USER runner
+ENV HOME=/home/runner
+WORKDIR /home/runner
+
+# Host caches (bin/ghr-run mounts them at /pool-cache; runner.env points the
+# other tools there). Cargo keeps its registry and git checkouts under CARGO_HOME,
+# next to the rustup proxies, so those two directories link into the mount. pnpm
+# 11+ reads config.yaml; older pnpm (pnpm/action-setup pins) reads rc.
+RUN . /etc/profile.d/gh-runner-pool.sh \
+ && for v in ${RUST_EXTRA_TOOLCHAINS}; do \
+      rustup toolchain install "$v" --profile minimal -c clippy,rustfmt; \
+    done \
+ && corepack install -g "pnpm@${PNPM_VERSION}" \
+ && ln -s /pool-cache/cargo-registry "$CARGO_HOME/registry" \
+ && ln -s /pool-cache/cargo-git "$CARGO_HOME/git" \
+ && mkdir -p "$HOME/.config/pnpm" \
+ && echo 'storeDir: /pool-cache/pnpm-store' > "$HOME/.config/pnpm/config.yaml" \
+ && echo 'store-dir=/pool-cache/pnpm-store' > "$HOME/.config/pnpm/rc"
+
+# The tool cache (actions/toolcache layout, $RUNNER_TOOL_CACHE/<tool>/<version>/<arch>
+# plus a <arch>.complete marker) links to the installs above, so actions/setup-node,
+# setup-go, setup-python and astral-sh/setup-uv find a matching version there and
+# download nothing.
+RUN . /etc/profile.d/gh-runner-pool.sh \
+ && seed() { install -d "/opt/hostedtoolcache/$1/$2"; ln -s "$4" "/opt/hostedtoolcache/$1/$2/$3"; \
+             touch "/opt/hostedtoolcache/$1/$2/$3.complete"; } \
+ && for v in $(mise ls --installed --json node | jq -r '.[].version'); do \
+      seed node "$v" x64 "$(mise where "node@$v")"; \
+    done \
+ && seed go "$(mise current go)" x64 "$(mise where go)" \
+ && seed uv "$(mise current uv)" x86_64 "$(dirname "$(readlink -f "$(mise which uv)")")" \
+ && for v in ${PYTHON_VERSIONS}; do \
+      seed Python "$v" x64 "$(dirname "$(dirname "$(uv python find --managed-python "$v")")")"; \
+    done
+
+# Logged in the build output (journal of ghr-pull.service), for README.md.
+RUN . /etc/profile.d/gh-runner-pool.sh \
+ && id && mise ls && rustup toolchain list && rustc --version && pnpm --version \
+ && uv python list --only-installed && checkov --version && google-chrome --version \
+ && ls -l /opt/hostedtoolcache/* && protoc --version
+
+# The job layout that bin/ghr-run expects. Layout 1 (no label) ran jobs as root;
+# 2 runs them as runner (uid 1001) with sudo. Bump it with any change that breaks
+# older images under the current ghr-run: bin/ghr-build keeps :previous only for an
+# image of the same layout.
+LABEL gh-runner-pool.layout=2

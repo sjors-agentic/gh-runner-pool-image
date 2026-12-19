@@ -1,0 +1,33 @@
+# System-wide toolchain for the pool image: Containerfile copies this to
+# /etc/mise/config.toml and runs `mise install --system`. Exact pins, except rust,
+# which tracks the stable channel on every rebuild. README.md "Tools" lists each
+# tool and how to bump it. Where a repo pins a tool, the pin here matches it, so the
+# job's mise finds the system install and downloads nothing (README "Tools").
+[tools]
+uv = "0.13.17"           # aqua:astral-sh/uv (uv and uvx)
+# 26 first: PATH has the first version. 24.24.0 is for setup-node `24` (tool cache)
+# and for repos that pin Node 24.
+node = ["26.15.0", "24.24.0"] # core:node, current LTS and the previous one
+"npm:corepack" = "0.37.0" # Node 25+ no longer bundles corepack; pnpm comes through it
+go = "1.27.5"            # core:go
+just = "1.59.0"          # aqua:casey/just
+prek = "0.6.1"           # aqua:j178/prek
+sccache = "0.21.0"       # aqua:mozilla/sccache
+jq = "1.8.2"             # aqua:jqlang/jq
+yq = "4.55.1"            # aqua:mikefarah/yq
+gh = "2.108.0"           # aqua:cli/cli
+rust = { version = "stable", profile = "minimal", components = "clippy,rustfmt" } # core:rust (rustup)
+"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152" # the version repos pin for taiki-e/install-action
+# The version taiki-e/install-action v2.90.19 expects, so it skips its own install.
+"aqua:cargo-bins/cargo-binstall" = "1.29.0"
+bun = "1.4.5"            # core:bun
+biome = "2.6.11"         # aqua:biomejs/biome
+actionlint = "1.7.12"    # aqua:rhysd/actionlint
+zizmor = "1.33.1"        # aqua:zizmorcore/zizmor
+shellcheck = "0.12.0"    # aqua:koalaman/shellcheck
+shfmt = "3.15.0"         # aqua:mvdan/sh
+gitleaks = "8.30.1"      # aqua:gitleaks/gitleaks
+osv-scanner = "2.7.1"    # aqua:google/osv-scanner
+trivy = "0.77.0"         # aqua:aquasecurity/trivy
+buf = "1.75.0"           # aqua:bufbuild/buf
+terraform = "1.15.1"     # aqua:hashicorp/terraform, the version repos pin in .terraform-version
