@@ -1,0 +1,36 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["local>sjors-agentic/renovate-config:org-inherited-config"],
+  "packageRules": [
+    {
+      "description": "The image toolchain pins in image/mise.toml go in one PR; each one rebuilds the whole image.",
+      "matchFileNames": ["image/mise.toml"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "image toolchain"
+    },
+    {
+      "description": "Rust follows the stable channel on every build, so it has no pin to update.",
+      "matchFileNames": ["image/mise.toml"],
+      "matchDepNames": ["rust"],
+      "enabled": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "pnpm, installed through corepack in image/Containerfile.",
+      "managerFilePatterns": ["/^image/Containerfile$/"],
+      "matchStrings": ["ARG PNPM_VERSION=(?<currentValue>\\S+)"],
+      "depNameTemplate": "pnpm",
+      "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "checkov, installed as a uv tool in image/Containerfile.",
+      "managerFilePatterns": ["/^image/Containerfile$/"],
+      "matchStrings": ["ARG CHECKOV_VERSION=(?<currentValue>\\S+)"],
+      "depNameTemplate": "checkov",
+      "datasourceTemplate": "pypi"
+    }
+  ]
+}

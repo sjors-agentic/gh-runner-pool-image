@@ -1,0 +1,7 @@
+# hadolint reads RUN as POSIX sh, but the Containerfile's SHELL is bash.
+ignored:
+  - SC3014 # `==` in [[ ]]: bash, through SHELL
+  - SC2016 # single quotes on purpose: $PATH expands when the profile is sourced
+  - DL3008 # apt versions follow the base image's noble archive; Renovate bumps the base digest
+  - DL3009 # apt lists stay, so a job's `sudo apt-get install` needs no update
+  - DL3066 # runner (uid 1001) comes from the base image
