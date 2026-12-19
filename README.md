@@ -86,9 +86,10 @@ The hosts start each container with `--userns=keep-id:uid=1001,gid=1001`. That u
 | Terraform | 1.15.1 | `aqua:hashicorp/terraform` |
 | Chrome for Testing | 159.0.8154.112, as `google-chrome` on `PATH` and `CHROME_BIN` | Zip from `storage.googleapis.com/chrome-for-testing-public`, SHA-256 checked (`CHROME_VERSION`, `CHROME_SHA256`). Its libraries are Ubuntu packages |
 | Ubuntu build packages | build-essential, pkg-config, libssl-dev, protobuf-compiler (protoc 3.21.12), acl, and the libraries of Chrome | apt, from the noble archive at build time |
+| git | 2.45 or newer, from `ppa:git-core/ppa` as on hosted runners (noble ships 2.43) | apt. The build pins the PPA key by fingerprint (`GIT_PPA_KEY_FINGERPRINT`), and the smoke test fails below 2.45 |
 | Ubuntu Tauri packages | libwebkit2gtk-4.1-dev, libgtk-3-dev, librsvg2-dev, libayatana-appindicator3-dev, patchelf, xvfb | apt, as above |
 
-The variables in the Source column are `ARG`s in `image/Containerfile`. The base image also provides `git`, `curl`, `gcc`, `make`, `python3` and `zstd`. Its apt `node`, `jq` and `gh` come after the mise tools on `PATH`.
+The variables in the Source column are `ARG`s in `image/Containerfile`. The base image also provides `curl`, `gcc`, `make`, `python3` and `zstd`. Its apt `node`, `jq` and `gh` come after the mise tools on `PATH`.
 
 The image is 7.38 GB: `podman image inspect --format '{{.Size}}'` printed 7377112297 for the build of 2026-12-19.
 
@@ -143,7 +144,7 @@ Only `publish` has `packages: write`, `id-token: write` and `attestations: write
 The scripts in `scripts/` hold the steps:
 
 - `build.sh <ref>` builds `image/` with `podman build --format docker`. The docker format keeps the Containerfile's `SHELL`.
-- `smoke-test.sh <ref>` starts the image with the user flags of the pool hosts. It checks uid and gid 1001, `sudo -n true`, mise, node, cargo, uv, `google-chrome` with no missing `ldd` libraries, and `setfacl`.
+- `smoke-test.sh <ref>` starts the image with the user flags of the pool hosts. It checks uid and gid 1001, `sudo -n true`, mise, node, cargo, git 2.45 or newer, uv, `google-chrome` with no missing `ldd` libraries, and `setfacl`.
 - `scan.sh <ref> <dir>` writes the Trivy report, an SPDX SBOM and a findings table. The `scan` artifact of each run holds them.
 - `publish.sh <ref> <repository>` pushes the tags and prints the digest.
 

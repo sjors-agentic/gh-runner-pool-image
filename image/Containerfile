@@ -20,6 +20,10 @@ ARG PYTHON_VERSIONS="3.12.16 3.13.18"
 ARG CHECKOV_VERSION=3.4.15
 # rustup toolchains besides stable: scripts/build.sh passes RUST_EXTRA_TOOLCHAINS.
 ARG RUST_EXTRA_TOOLCHAINS=
+# git comes from ppa:git-core/ppa, as on GitHub-hosted ubuntu-24.04 runners (noble
+# ships 2.43). The fingerprint is of the key that signs the PPA's noble Release file;
+# the build checks the key it fetches against it.
+ARG GIT_PPA_KEY_FINGERPRINT=E1DD270288B4E6030699E45FA1715D88E1DF1F24
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 # Jobs run as runner (uid 1001, gid 1001, HOME /home/runner), like GitHub-hosted
@@ -46,15 +50,27 @@ RUN [[ $(id -u runner) == 1001 ]] \
  && chmod 0440 /etc/sudoers.d/runner \
  && visudo -cq
 
-# Ubuntu packages from the noble archive of the base image's date: build tools,
-# protoc, the libraries Chrome for Testing links (the noble names of its deb.deps),
+# The git-core PPA, with its key pinned by fingerprint and scoped to that one source
+# through signed-by. The apt step below then installs git from it.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gnupg \
+ && curl -fsSL -o /tmp/git-ppa.asc \
+      "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x${GIT_PPA_KEY_FINGERPRINT}" \
+ && [[ $(gpg --show-keys --with-colons /tmp/git-ppa.asc | awk -F: '$1 == "fpr" {print $10}') == "${GIT_PPA_KEY_FINGERPRINT}" ]] \
+ && gpg --dearmor -o /usr/share/keyrings/git-core-ppa.gpg /tmp/git-ppa.asc \
+ && echo "deb [signed-by=/usr/share/keyrings/git-core-ppa.gpg] https://ppa.launchpadcontent.net/git-core/ppa/ubuntu noble main" \
+      > /etc/apt/sources.list.d/git-core-ppa.list \
+ && rm /tmp/git-ppa.asc
+
+# Ubuntu packages from the noble archive of the base image's date (git comes from the
+# PPA above): build tools, protoc, the libraries Chrome for Testing links (the noble names of its deb.deps),
 # and the Tauri webkit/GTK libraries, patchelf and xvfb that the Tauri apps'
 # Linux dependency scripts install. With them present, a job's
 # `apt-get install` of the same packages only runs `apt-get update`. The lists
 # stay, as in the base image, so `sudo apt-get install` works without an update.
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      build-essential pkg-config libssl-dev protobuf-compiler acl \
+      git build-essential pkg-config libssl-dev protobuf-compiler acl \
       ca-certificates fonts-liberation libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
       libatspi2.0-0t64 libcairo2 libcups2t64 libcurl4t64 libdbus-1-3 libexpat1 libgbm1 \
       libglib2.0-0t64 libgtk-3-0t64 libnspr4 libnss3 libpango-1.0-0 libudev1 libvulkan1 \
