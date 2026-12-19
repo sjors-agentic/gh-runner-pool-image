@@ -130,7 +130,7 @@ The build also sets these labels:
 | Job | Runs on | Does |
 | --- | --- | --- |
 | `changes` | every event | the plan: which of the jobs below this event runs |
-| `lint` | pull requests, merge groups, pushes, schedule | hadolint and shellcheck, through `just lint` |
+| `lint` | pull requests, merge groups, pushes, the schedule and dispatches | hadolint and shellcheck, through `just lint` |
 | `security` | the same | actionlint, the SHA-pin check and `trivy config` on the Containerfile |
 | `supply-chain` | the same | osv-scanner and zizmor |
 | `secrets-scan` | the same | gitleaks |
