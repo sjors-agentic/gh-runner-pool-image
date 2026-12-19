@@ -87,6 +87,9 @@ jobs:
     uses: srobroek/ci-workflows/.github/workflows/supply-chain.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
     with:
       sarif: false
+      # The repository's dependency graph is off (its SBOM API returns 404), so the review
+      # action gets a 403. Turn the graph on in the repository settings, then remove this line.
+      dependency-review: "off"
 
   secrets-scan:
     needs: changes
