@@ -126,7 +126,7 @@ The build also sets these labels:
 
 ## CI
 
-`.github/workflows/ci.yml` runs these jobs on `ubuntu-latest`. All but `changes`, `build` and `publish` call shared workflows in srobroek/ci-workflows:
+`.github/workflows/ci.yml` runs these jobs on `ubuntu-latest`. All but `changes`, `build` and `publish` call shared workflows in sjors-agentic/ci-workflows:
 
 | Job | Runs on | Does |
 | --- | --- | --- |

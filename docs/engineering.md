@@ -7,7 +7,7 @@
 - `scripts/*.sh`: Bash 5 scripts that build, smoke-test, scan and publish the image with podman.
 - `.github/workflows/ci.yml`: the one workflow, on GitHub-hosted `ubuntu-latest`.
 - `mise.toml`: the CI tools (actionlint, hadolint, shellcheck, zizmor, Trivy), installed with `jdx/mise-action`.
-- `renovate.json`: extends the shared preset `github>srobroek/ci-workflows//renovate/default`.
+- `renovate.json`: extends the shared preset `github>sjors-agentic/ci-workflows//renovate/default`.
 
 ## Layout
 
