@@ -162,7 +162,7 @@ scripts/smoke-test.sh localhost/gh-runner-pool-image:dev
 Renovate opens PRs for these pins:
 
 - the base image digest in `BASE_IMAGE`
-- the tools in `image/mise.toml`, in one PR for minor and patch updates
+- the tools in `image/mise.toml`, in one PR for minor and patch updates of tools at 1.0 or later (a 0.x minor needs approval on the Dependency Dashboard, and a 0.x patch gets its own PR)
 - `PNPM_VERSION` and `CHECKOV_VERSION`
 - the actions and the mise version in the workflow, and the CI tools in `mise.toml`
 

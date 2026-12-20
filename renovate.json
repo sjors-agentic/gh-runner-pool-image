@@ -1,11 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["local>sjors-agentic/renovate-config:org-inherited-config"],
+  "extends": ["github>srobroek/ci-workflows//renovate/default"],
   "packageRules": [
     {
-      "description": "The image toolchain pins in image/mise.toml go in one PR; each one rebuilds the whole image.",
+      "description": "The stable image toolchain pins in image/mise.toml go in one PR; each one rebuilds the whole image. A 0.x pin and a vulnerability fix stay out, as in the shared preset: a group takes its labels, approval and automerge policy from all its members.",
       "matchFileNames": ["image/mise.toml"],
       "matchUpdateTypes": ["minor", "patch"],
+      "matchCurrentVersion": "!/^[^0-9]*0(\\.|$)/",
+      "matchJsonata": ["$not(isVulnerabilityAlert = true)"],
       "groupName": "image toolchain"
     },
     {
