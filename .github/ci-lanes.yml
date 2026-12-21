@@ -1,0 +1,24 @@
+# Which CI jobs run on this event (docs/plan.md in sjors-agentic/ci-workflows). A lane is a job id in
+# .github/workflows/ci.yml.
+lanes:
+  lint: {}
+  security: {}
+  supply-chain: {}
+  secrets-scan: {}
+  # The image build and smoke test: pull requests that change the image, its scripts or the
+  # build configuration, and every merge group. Other pull requests skip it. The required
+  # gate still runs.
+  build:
+    events: [pull_request, merge_group]
+    paths:
+      - image/**
+      - scripts/**
+      - .github/workflows/ci.yml
+      - .github/ci-lanes.yml
+      - mise.toml
+  # main, the weekly schedule and dispatches. ci.yml limits it to main.
+  publish:
+    events: [push, schedule, workflow_dispatch]
+# The queue builds and scans whatever the pull request changed.
+force:
+  merge_group: [build]

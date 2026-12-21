@@ -1,0 +1,15 @@
+# Recipes for this repository's checks. CI calls `task lint` through the shared lint workflow.
+# https://taskfile.dev
+version: '3'
+
+tasks:
+  default:
+    silent: true
+    cmds:
+      - task --list
+
+  lint:
+    desc: hadolint and shellcheck. actionlint and zizmor run in the shared security and supply-chain workflows.
+    cmds:
+      - hadolint image/Containerfile
+      - shellcheck scripts/*.sh
