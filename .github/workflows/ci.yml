@@ -82,14 +82,14 @@ jobs:
                 # --no-renames lists both paths of a rename, and --name-only lists deletions, so a
                 # rename between an exempt path and any other path still scans. Files match by exact
                 # name and only docs/ and image/ match by prefix, so a rename of LICENSE to
-                # LICENSE/Apache-2.0.txt scans.
+                # LICENSE/Apache-2.0.txt scans. *.md covers AGENTS.md and the README.
                 changed=$(mktemp)
                 git diff --no-renames --name-only -z "$BASE" HEAD > "$changed"
                 while IFS= read -r -d '' path; do
                   case "$path" in
                     *.md | docs/* | image/* | LICENSE | renovate.json | .gitleaksignore | .markdownlint-cli2.jsonc | \
                       .typos.toml | scripts/build.sh | scripts/smoke-test.sh | scripts/publish.sh | Taskfile.yml | \
-                      .hadolint.yaml | .pre-commit-config.yaml | AGENTS.md) ;;
+                      .hadolint.yaml | .pre-commit-config.yaml) ;;
                     *) scan=true; break ;;
                   esac
                 done < "$changed"
