@@ -6,20 +6,26 @@
 #
 # BASE_IMAGE is the pin. Renovate bumps its digest.
 ARG BASE_IMAGE=docker.io/myoung34/github-runner:ubuntu-noble@sha256:bd30ba03a9c499ffbbf85c14273b5293914946bdcf4005b56d7ebd7d54bdf2cc
-FROM ${BASE_IMAGE}
-
-ARG MISE_VERSION=2026.12.11
-ARG MISE_SHA256=5096d3136955bbb50a224aae8eb98672f2063600883ecde30a6e707215745b11
+# Arguments of the toolchain stage. The stage redeclares them without a default.
 ARG PNPM_VERSION=12.30.1
-# Chrome for Testing from the googlechromelabs.github.io/chrome-for-testing list.
-# Google publishes no checksums, so the SHA-256 is of the zip as fetched at the bump.
-ARG CHROME_VERSION=159.0.8154.112
-ARG CHROME_SHA256=6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb
 # uv-managed CPython, and checkov as a uv tool on the first of them.
 ARG PYTHON_VERSIONS="3.12.16 3.13.18"
 ARG CHECKOV_VERSION=3.4.15
 # rustup toolchains besides stable: scripts/build.sh passes RUST_EXTRA_TOOLCHAINS.
 ARG RUST_EXTRA_TOOLCHAINS=
+
+# Stage cached-layers holds only layers that the pins below fix: the base image, apt,
+# Chrome and the mise binary. scripts/build.sh is the only caller that reads or writes the
+# registry layer cache, and it does so for this stage alone (--target cached-layers), so
+# no layer that installs a floating version (Rust stable, `mise install`) is ever cached.
+FROM ${BASE_IMAGE} AS cached-layers
+
+ARG MISE_VERSION=2026.12.11
+ARG MISE_SHA256=5096d3136955bbb50a224aae8eb98672f2063600883ecde30a6e707215745b11
+# Chrome for Testing from the googlechromelabs.github.io/chrome-for-testing list.
+# Google publishes no checksums, so the SHA-256 is of the zip as fetched at the bump.
+ARG CHROME_VERSION=159.0.8154.112
+ARG CHROME_SHA256=6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb
 # git comes from ppa:git-core/ppa, as on GitHub-hosted ubuntu-24.04 runners (noble
 # ships 2.43). The fingerprint is of the key that signs the PPA's noble Release file;
 # the build checks the key it fetches against it.
@@ -96,6 +102,14 @@ RUN curl -fsSL -o /usr/local/bin/mise \
       "https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-x64" \
  && echo "${MISE_SHA256}  /usr/local/bin/mise" | sha256sum -c - \
  && chmod 0755 /usr/local/bin/mise
+
+# The toolchain stage: everything below installs floating versions (Rust stable) or follows
+# them, so it is never cached in the registry.
+FROM cached-layers
+ARG PNPM_VERSION
+ARG PYTHON_VERSIONS
+ARG CHECKOV_VERSION
+ARG RUST_EXTRA_TOOLCHAINS
 
 # Tools land in /usr/local/share/mise/installs, which a job's own mise also finds.
 # /etc/profile.d/gh-runner-pool.sh puts them on PATH: bin/ghr-run sources it

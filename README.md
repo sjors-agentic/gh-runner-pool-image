@@ -130,14 +130,16 @@ The build also sets these labels:
 
 | Job | Runs on | Does |
 | --- | --- | --- |
-| `changes` | every event | local job: the plan of which jobs below this event runs |
-| `lint` | pull requests, merge groups, pushes, the schedule and dispatches | hadolint and shellcheck, through `just lint` |
+| `changes` | every event | the plan of which jobs below this event runs, from `.github/ci-lanes.yml` (the shared `actions/plan`) |
+| `lint` | pull requests, merge groups, pushes, the schedule and dispatches | hadolint and shellcheck, through `task lint` |
 | `security` | the same | actionlint, the SHA-pin check and `trivy config` on the Containerfile |
 | `supply-chain` | the same | osv-scanner and zizmor |
 | `secrets-scan` | the same | gitleaks |
-| `build` | pull requests and merge groups | build, smoke test, Trivy scan and SBOM. No push and no write permission |
-| `publish` | a push to `main`, the Monday schedule and a dispatch on `main` | the steps of `build`, then a push to GHCR and the build provenance attestation |
+| `build` | merge groups, and every pull request except one whose changed files are all known non-inputs (`*.md`, `docs/`, `LICENSE`, `renovate.json`, `.gitleaksignore`, `.markdownlint-cli2.jsonc`, `.typos.toml`); any other path builds | build and smoke test. No push and no write permission. The merge queue, and every pull request except one that changes only known scan exemptions, also run the Trivy scan and the SBOM. The exemptions are the non-inputs above, `image/`, `scripts/build.sh`, `scripts/smoke-test.sh`, `scripts/publish.sh`, `Taskfile.yml`, `.hadolint.yaml`, `.pre-commit-config.yaml` and `AGENTS.md` (the merge queue scans an image change before it merges). Any other path scans, including `.trivyignore`, `scripts/scan.sh`, `mise.toml` and `ci.yml`; a rename counts on both sides, and a file exemption matches the exact file name, so renaming `LICENSE` to `LICENSE/Apache-2.0.txt` scans |
+| `publish` | a push to `main`, the Monday schedule and a dispatch on `main` | the steps of `build` with the scan, then a push to GHCR and the build provenance attestation |
 | `ci-gate` | every event | passes when every selected job passed and every other job was skipped. It fails on a draft. The one required check is `ci-gate / verdict` |
+
+A pull request that changes only those known non-inputs, such as a docs change, skips `build` and passes the gate on the source checks.
 
 Only `publish` has `packages: write`, `id-token: write` and `attestations: write`.
 
@@ -145,8 +147,16 @@ The scripts in `scripts/` hold the steps:
 
 - `build.sh <ref>` builds `image/` with `podman build --format docker`. The docker format keeps the Containerfile's `SHELL`.
 - `smoke-test.sh <ref>` starts the image with the user flags of the pool hosts. It checks uid and gid 1001, `sudo -n true`, mise, node, cargo, git 2.45 or newer, uv, `google-chrome` with no missing `ldd` libraries, and `setfacl`.
-- `scan.sh <ref> <dir>` writes the Trivy report, an SPDX SBOM and a findings table. The `scan` artifact of each run holds them.
+- `scan.sh <ref> <dir>` writes the Trivy report, an SPDX SBOM and a findings table. The `scan` artifact of a run that scanned holds them: a merge group, a publish run, and a pull request that changes any path that is not a known scan exemption.
 - `publish.sh <ref> <repository>` pushes the tags and prints the digest.
+
+### Layer cache
+
+This is a trial. `build.sh` takes two optional variables that name a registry repository: `LAYER_CACHE_FROM` reads cached layers (`podman build --cache-from`), `LAYER_CACHE_TO` writes them (`--cache-to`). Both apply to the `cached-layers` stage of `image/Containerfile` only, which `build.sh` builds first with `--target cached-layers`: the pinned base image, the apt packages, Chrome for Testing and the mise binary. The toolchain stage after it (`mise install --system`, which installs Rust `stable`, then uv, checkov, pnpm and the tool cache) is never read from or written to the registry, so a pull request always installs the current Rust `stable`.
+
+`publish` writes `ghcr.io/sjors-agentic/gh-runner-pool-image-cache` from a build that reads no cache: `build.sh` builds and writes the `cached-layers` stage first, then builds the full image. A pull request reads it, logged in to GHCR with a `packages: read` token and no write grant. The merge queue and every published build run cold. A build that fails with a cache option runs again without it.
+
+The cache has no expiry. Its age is the time since the last successful cache write: every push to `main` and the Monday schedule write it before the full build, and the publish goes on when the write fails. The stage holds nothing that floats except the apt archive, which a successful cache write refreshes. No warm build has been compared with a cold one yet: that needs a publish to write the cache first. After the first publish, compare the `build` step of a pull request with a cold one. Remove the `LAYER_CACHE` wiring in `ci.yml`, the two variables in `build.sh` and the `cached-layers` stage name when it saves nothing.
 
 The scan reports findings and does not fail the build. The base image carries findings without a fix, and the weekly build must still publish.
 

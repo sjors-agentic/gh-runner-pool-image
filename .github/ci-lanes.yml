@@ -1,0 +1,28 @@
+# Which CI jobs run on this event (docs/plan.md in sjors-agentic/ci-workflows). A lane is a job id in
+# .github/workflows/ci.yml.
+lanes:
+  lint: {}
+  security: {}
+  supply-chain: {}
+  secrets-scan: {}
+  # The image build and smoke test: every merge group, and every pull request except one whose
+  # changed paths are all known non-inputs (documentation, licence and linter settings that the
+  # image never reads). An unknown path builds. A rename counts on both sides. The required gate
+  # still runs when the build is skipped.
+  build:
+    events: [pull_request, merge_group]
+    paths:
+      - "**"
+      - "!**/*.md"
+      - "!docs/**"
+      - "!LICENSE"
+      - "!renovate.json"
+      - "!.gitleaksignore"
+      - "!.markdownlint-cli2.jsonc"
+      - "!.typos.toml"
+  # main, the weekly schedule and dispatches. ci.yml limits it to main.
+  publish:
+    events: [push, schedule, workflow_dispatch]
+# The queue builds and scans whatever the pull request changed.
+force:
+  merge_group: [build]

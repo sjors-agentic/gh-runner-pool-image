@@ -1,11 +1,13 @@
 # Managed CI: do not edit job logic here. Change parameters, or the shared workflows in sjors-agentic/ci-workflows.
 #
 # Checks the repository and builds the pool runner image (image/) on a GitHub-hosted runner.
-# Pull requests and merge groups lint, scan and build and smoke-test the image, with no push
-# and no write grants. A push to main, the weekly schedule and a dispatch on main also scan
-# the image, publish it to GHCR and attest the build provenance. The image stays on hosted
-# runners: the pool runs this image, so it cannot build it, and the publish needs Docker and
-# write grants. sjors-agentic has no pool, so no job is routed. The required check is
+# Pull requests and merge groups lint and scan the source. Every merge group, and every pull
+# request except one that changes only known non-inputs (documentation and linter settings), also
+# build and smoke-test the image, with no push and no write grants. The merge queue, and every
+# pull request except one that changes only known scan exemptions, also scan the built image. A push to main, the weekly schedule and a dispatch on main
+# build, scan and publish the image to GHCR and attest the build provenance. The image stays on
+# hosted runners: the pool runs this image, so it cannot build it, and the publish needs Docker
+# and write grants. sjors-agentic has no pool, so no job is routed. The required check is
 # "ci-gate / verdict".
 name: ci
 
@@ -30,63 +32,103 @@ concurrency:
 env:
   IMAGE: localhost/gh-runner-pool-image:ci
   REPOSITORY: ghcr.io/sjors-agentic/gh-runner-pool-image
+  # Layer cache for pull requests (scripts/build.sh). Only main, the schedule and dispatches
+  # write it, from the publish job, in a build that reads no cache, so the cache never feeds a published image.
+  LAYER_CACHE: ghcr.io/sjors-agentic/gh-runner-pool-image-cache
 
 jobs:
-  # One boolean per gated job. The image jobs run on different events: build on pull requests
-  # and merge groups, publish on main, the schedule and dispatches on main. plan.yml has no ref
-  # filter, so the plan stays here: a dispatch on another ref must not publish or fail the gate.
+  # One boolean per gated job, from .github/ci-lanes.yml: build runs on every merge group and on
+  # every pull request that changes a path not listed there as a known non-input, publish on main, the schedule
+  # and dispatches. plan has no ref filter, so the plan below stops a dispatch on another ref from
+  # publishing or failing the gate. `scan` says whether the build job also scans the built image.
   changes:
     name: plan
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
     outputs:
-      plan: ${{ steps.plan.outputs.plan }}
+      lanes: ${{ steps.gate.outputs.lanes }}
+      scan: ${{ steps.gate.outputs.scan }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - id: plan
+        uses: sjors-agentic/ci-workflows/actions/plan@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
+        with:
+          contracts: none
+      - id: gate
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
+          LANES: ${{ steps.plan.outputs.lanes }}
+          BASE: ${{ steps.plan.outputs.base-sha }}
         run: |
           set -euo pipefail
-          build=false publish=false
+          lanes=$(jq -c --arg ref "$REF" '.publish = (.publish and $ref == "refs/heads/main")' <<<"$LANES")
+          # The merge queue scans the image. A pull request scans it unless every changed path is a
+          # known scan exemption: the known non-inputs of the build lane (.github/ci-lanes.yml), and the
+          # paths whose image the merge queue scans before it merges. Any other path, including one this
+          # list does not know, scans, as does a pull request without a base commit.
+          scan=false
           case "$EVENT" in
-            pull_request | merge_group) build=true ;;
-            *) if [ "$REF" = refs/heads/main ]; then publish=true; fi ;;
+            merge_group) scan=true ;;
+            pull_request)
+              if [ -z "$BASE" ]; then
+                scan=true
+              else
+                # --no-renames lists both paths of a rename, and --name-only lists deletions, so a
+                # rename between an exempt path and any other path still scans. Files match by exact
+                # name and only docs/ and image/ match by prefix, so a rename of LICENSE to
+                # LICENSE/Apache-2.0.txt scans. *.md covers AGENTS.md and the README.
+                changed=$(mktemp)
+                git diff --no-renames --name-only -z "$BASE" HEAD > "$changed"
+                while IFS= read -r -d '' path; do
+                  case "$path" in
+                    *.md | docs/* | image/* | LICENSE | renovate.json | .gitleaksignore | .markdownlint-cli2.jsonc | \
+                      .typos.toml | scripts/build.sh | scripts/smoke-test.sh | scripts/publish.sh | Taskfile.yml | \
+                      .hadolint.yaml | .pre-commit-config.yaml) ;;
+                    *) scan=true; break ;;
+                  esac
+                done < "$changed"
+              fi
+              ;;
           esac
-          plan='{"lint":true,"security":true,"supply-chain":true,"secrets-scan":true,"build":'"$build"',"publish":'"$publish"'}'
-          echo "$plan"
-          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+          echo "$lanes scan=$scan"
+          echo "lanes=$lanes" >> "$GITHUB_OUTPUT"
+          echo "scan=$scan" >> "$GITHUB_OUTPUT"
 
-  # hadolint and shellcheck, through `just lint`. actionlint runs in `security` and zizmor in
+  # hadolint and shellcheck, through `task lint`. actionlint runs in `security` and zizmor in
   # `supply-chain`.
   lint:
     needs: changes
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan).lint }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.lanes).lint }}
     permissions:
       contents: read
-    uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     with:
-      recipe: lint
+      task: lint
       install-args: aqua:hadolint/hadolint aqua:koalaman/shellcheck
       timeout-minutes: 10
 
   security:
     needs: changes
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan).security }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.lanes).security }}
     permissions:
       contents: read
       actions: read
-    uses: sjors-agentic/ci-workflows/.github/workflows/security.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/security.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     with:
       sarif: false
 
   supply-chain:
     needs: changes
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan)['supply-chain'] }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.lanes)['supply-chain'] }}
     permissions:
       contents: read
-    uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     with:
       sarif: false
       # The old lint job failed on any zizmor finding, on every run.
@@ -98,47 +140,71 @@ jobs:
 
   secrets-scan:
     needs: changes
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan)['secrets-scan'] }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.lanes)['secrets-scan'] }}
     permissions:
       contents: read
-    uses: sjors-agentic/ci-workflows/.github/workflows/secrets-scan.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/secrets-scan.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     with:
       sarif: false
 
   # Local: the image build needs podman and a Containerfile; no shared block builds a container.
-  # Pull requests and merge groups: build and smoke-test, no push and no write grants.
+  # Pull requests and merge groups: build and smoke-test, no push and no write grants. The scan
+  # (Trivy, the archive export and the report upload) runs in the merge queue and on a pull
+  # request that changes the scanner, the Trivy pin or this workflow. A pull request reads the
+  # layer cache that main writes.
   build:
     needs: changes
-    if: ${{ !cancelled() && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.plan).build }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.lanes).build }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
+      packages: read
+    env:
+      SCAN: ${{ needs.changes.outputs.scan }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        if: ${{ env.SCAN == 'true' }}
         with:
           version: 2026.12.11
           install_args: aqua:aquasecurity/trivy
       - run: podman --version && df -h /
+      # The cache is a trial: a pull request reads it without write grants, and a failed login
+      # or an empty cache only makes the build cold.
+      - name: Log in to GHCR to read the layer cache
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          auth="$HOME/.docker/config.json"
+          mkdir -p "$(dirname "$auth")"
+          echo "REGISTRY_AUTH_FILE=$auth" >> "$GITHUB_ENV"
+          podman login --authfile "$auth" ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN" || true
       - run: scripts/build.sh "$IMAGE"
+        env:
+          LAYER_CACHE_FROM: ${{ github.event_name == 'pull_request' && env.LAYER_CACHE || '' }}
       - run: scripts/smoke-test.sh "$IMAGE"
       - run: scripts/scan.sh "$IMAGE" scan
+        if: ${{ env.SCAN == 'true' }}
       - run: podman image inspect --format 'size={{.Size}}' "$IMAGE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.SCAN == 'true' }}
         with:
           name: scan
           path: scan/
           if-no-files-found: ignore
+      - name: Log out of GHCR
+        if: ${{ always() && github.event_name == 'pull_request' }}
+        run: podman logout --authfile "$HOME/.docker/config.json" ghcr.io || true
 
   # Local: it pushes to GHCR and attests the provenance, which needs Docker and write grants.
   # main, schedule and dispatch: the same build and smoke test, then publish and attest.
   publish:
     needs: changes
-    if: ${{ !cancelled() && fromJSON(needs.changes.outputs.plan).publish }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.lanes).publish }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -155,11 +221,8 @@ jobs:
           version: 2026.12.11
           install_args: aqua:aquasecurity/trivy
       - run: podman --version && df -h /
-      - run: scripts/build.sh "$IMAGE"
-      - run: scripts/smoke-test.sh "$IMAGE"
-      - run: scripts/scan.sh "$IMAGE" scan
-      - run: podman image inspect --format 'size={{.Size}}' "$IMAGE"
-      # podman and actions/attest-build-provenance share the Docker config file.
+      # podman and actions/attest-build-provenance share the Docker config file. The login comes
+      # before the build, which writes the layer cache.
       - name: Log in to GHCR
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -168,6 +231,13 @@ jobs:
           mkdir -p "$(dirname "$auth")"
           echo "REGISTRY_AUTH_FILE=$auth" >> "$GITHUB_ENV"
           podman login --authfile "$auth" ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+      # No --cache-from: a published image installs the current Rust stable, so it builds cold.
+      - run: scripts/build.sh "$IMAGE"
+        env:
+          LAYER_CACHE_TO: ${{ env.LAYER_CACHE }}
+      - run: scripts/smoke-test.sh "$IMAGE"
+      - run: scripts/scan.sh "$IMAGE" scan
+      - run: podman image inspect --format 'size={{.Size}}' "$IMAGE"
       - id: push
         run: scripts/publish.sh "$IMAGE" "$REPOSITORY"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -190,7 +260,7 @@ jobs:
     if: ${{ always() }}
     needs: [changes, lint, security, supply-chain, secrets-scan, build, publish]
     permissions: {}
-    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@0308ae804508bd405d77868001da64adb1812953 # v3.0.0
     with:
       needs: ${{ toJSON(needs) }}
-      plan: ${{ needs.changes.outputs.plan }}
+      plan: ${{ needs.changes.outputs.lanes }}
