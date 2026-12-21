@@ -4,7 +4,7 @@
 # Pull requests and merge groups lint and scan the source. A pull request that changes the image,
 # its scripts or the build configuration, and every merge group, also build and smoke-test the
 # image, with no push and no write grants. The merge queue, and a pull request that changes the
-# scanner, also scan the built image. A push to main, the weekly schedule and a dispatch on main
+# scanner, the Trivy pin or this workflow, also scan the built image. A push to main, the weekly schedule and a dispatch on main
 # build, scan and publish the image to GHCR and attest the build provenance. The image stays on
 # hosted runners: the pool runs this image, so it cannot build it, and the publish needs Docker
 # and write grants. sjors-agentic has no pool, so no job is routed. The required check is
@@ -69,7 +69,8 @@ jobs:
           set -euo pipefail
           lanes=$(jq -c --arg ref "$REF" '.publish = (.publish and $ref == "refs/heads/main")' <<<"$LANES")
           # The merge queue scans the image. A pull request scans it only when it changes the
-          # scanner or the Trivy pin; a pull request without a base commit scans too.
+          # scanner, the Trivy pin or this workflow (which installs Trivy, runs the scan and
+          # uploads the report); a pull request without a base commit scans too.
           scan=false
           case "$EVENT" in
             merge_group) scan=true ;;
@@ -77,8 +78,10 @@ jobs:
               if [ -z "$BASE" ]; then
                 scan=true
               else
-                changed=$(git diff --name-only "$BASE" HEAD)
-                if grep -qxE 'scripts/scan\.sh|mise\.toml' <<<"$changed"; then scan=true; fi
+                # --no-renames lists both paths of a rename, and --name-only lists deletions.
+                changed=$(git diff --no-renames --name-only "$BASE" HEAD -- \
+                  scripts/scan.sh mise.toml .github/workflows/ci.yml)
+                if [ -n "$changed" ]; then scan=true; fi
               fi
               ;;
           esac
@@ -136,7 +139,8 @@ jobs:
   # Local: the image build needs podman and a Containerfile; no shared block builds a container.
   # Pull requests and merge groups: build and smoke-test, no push and no write grants. The scan
   # (Trivy, the archive export and the report upload) runs in the merge queue and on a pull
-  # request that changes the scanner. A pull request reads the layer cache that main writes.
+  # request that changes the scanner, the Trivy pin or this workflow. A pull request reads the
+  # layer cache that main writes.
   build:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.lanes).build }}

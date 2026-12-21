@@ -7,7 +7,9 @@
 # tell whether a local build and a pulled image come from the same inputs.
 #
 # Layer cache (a trial, see README.md): LAYER_CACHE_FROM reads layers from a registry
-# repository, LAYER_CACHE_TO writes them there. Both are empty by default. A build that fails
+# repository, LAYER_CACHE_TO writes them there. Both are empty by default. They apply to the
+# cached-layers stage of the Containerfile only (base image, apt, Chrome, mise binary), built
+# first with --target; the full build then reuses it from local storage. A build that fails
 # with a cache option runs once more without it, so a cache problem never fails the build.
 set -euo pipefail
 [[ $# == 1 ]] || {
@@ -38,12 +40,20 @@ args=(--format docker
 	--label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 	--label "org.opencontainers.image.description=Self-hosted GitHub Actions runner image for gh-runner-pool"
 	-t "$ref" "$ctx")
-cache=()
-[[ -z ${LAYER_CACHE_FROM:-} ]] || cache+=(--cache-from "$LAYER_CACHE_FROM")
-[[ -z ${LAYER_CACHE_TO:-} ]] || cache+=(--cache-to "$LAYER_CACHE_TO")
-if [[ ${#cache[@]} == 0 ]]; then
+cache_from=()
+[[ -z ${LAYER_CACHE_FROM:-} ]] || cache_from+=(--cache-from "$LAYER_CACHE_FROM")
+cache_stage=("${cache_from[@]}")
+[[ -z ${LAYER_CACHE_TO:-} ]] || cache_stage+=(--cache-to "$LAYER_CACHE_TO")
+if [[ ${#cache_stage[@]} != 0 ]]; then
+	# Only the cached-layers stage touches the registry cache, so no layer of the floating
+	# toolchain install is ever read or written. A failure here only leaves the stage to the
+	# full build below.
+	"$podman" build --format docker --target cached-layers "${cache_stage[@]}" "$ctx" ||
+		echo "build: the cached-layers build failed; the full build builds it again" >&2
+fi
+if [[ ${#cache_from[@]} == 0 ]]; then
 	"$podman" build "${args[@]}"
-elif ! "$podman" build "${cache[@]}" "${args[@]}"; then
+elif ! "$podman" build "${cache_from[@]}" "${args[@]}"; then
 	echo "build: the build with the layer cache failed; building again without it" >&2
 	"$podman" build "${args[@]}"
 fi

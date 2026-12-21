@@ -147,14 +147,16 @@ The scripts in `scripts/` hold the steps:
 
 - `build.sh <ref>` builds `image/` with `podman build --format docker`. The docker format keeps the Containerfile's `SHELL`.
 - `smoke-test.sh <ref>` starts the image with the user flags of the pool hosts. It checks uid and gid 1001, `sudo -n true`, mise, node, cargo, git 2.45 or newer, uv, `google-chrome` with no missing `ldd` libraries, and `setfacl`.
-- `scan.sh <ref> <dir>` writes the Trivy report, an SPDX SBOM and a findings table. The `scan` artifact of a run that scanned holds them: a merge group, a publish run, and a pull request that changes the scanner.
+- `scan.sh <ref> <dir>` writes the Trivy report, an SPDX SBOM and a findings table. The `scan` artifact of a run that scanned holds them: a merge group, a publish run, and a pull request that changes `scripts/scan.sh`, `mise.toml` or `ci.yml`.
 - `publish.sh <ref> <repository>` pushes the tags and prints the digest.
 
 ### Layer cache
 
-This is a trial. `build.sh` takes two optional variables that name a registry repository: `LAYER_CACHE_FROM` reads cached layers (`podman build --cache-from`), `LAYER_CACHE_TO` writes them (`--cache-to`). `publish` writes `ghcr.io/sjors-agentic/gh-runner-pool-image-cache` after its cold build. A pull request reads it, logged in to GHCR with a `packages: read` token and no write grant. The merge queue and every published build run cold. A build that fails with a cache option runs again without it.
+This is a trial. `build.sh` takes two optional variables that name a registry repository: `LAYER_CACHE_FROM` reads cached layers (`podman build --cache-from`), `LAYER_CACHE_TO` writes them (`--cache-to`). Both apply to the `cached-layers` stage of `image/Containerfile` only, which `build.sh` builds first with `--target cached-layers`: the pinned base image, the apt packages, Chrome for Testing and the mise binary. The toolchain stage after it (`mise install --system`, which installs Rust `stable`, then uv, checkov, pnpm and the tool cache) is never read from or written to the registry, so a pull request always installs the current Rust `stable`.
 
-The cache can hold a Rust `stable` that is up to a week old: only a pull request reads it, and only for the build and the smoke test. To measure it, compare the `build` step of a pull request after the first publish with a cold one. Remove the `LAYER_CACHE` wiring in `ci.yml` and the two variables in `build.sh` when it saves nothing.
+`publish` writes `ghcr.io/sjors-agentic/gh-runner-pool-image-cache` after its cold build. A pull request reads it, logged in to GHCR with a `packages: read` token and no write grant. The merge queue and every published build run cold. A build that fails with a cache option runs again without it.
+
+The cache has no expiry. It is as old as the last publish (every push to `main` and the Monday schedule rewrite it), and the stage holds nothing that floats except the apt archive, which a publish refreshes. No warm build has been compared with a cold one yet: that needs a publish to write the cache first. After the first publish, compare the `build` step of a pull request with a cold one. Remove the `LAYER_CACHE` wiring in `ci.yml`, the two variables in `build.sh` and the `cached-layers` stage name when it saves nothing.
 
 The scan reports findings and does not fail the build. The base image carries findings without a fix, and the weekly build must still publish.
 
