@@ -6,7 +6,9 @@
 # RUST_EXTRA_TOOLCHAINS) the same way the host's bin/ghr-build does, so a host can
 # tell whether a local build and a pulled image come from the same inputs.
 set -euo pipefail
-[[ $# == 1 ]] || { echo "usage: $0 <image-ref>" >&2; exit 2; }
+[[ $# == 1 ]] || {
+	echo "usage: $0 <image-ref>" >&2; exit 2
+}
 ref=$1
 root=$(cd "$(dirname "$0")/.." && pwd)
 ctx="$root/image"
@@ -14,18 +16,21 @@ ctx="$root/image"
 : "${RUST_EXTRA_TOOLCHAINS=1.99.0}"
 podman=${PODMAN:-podman}
 
-inputs=$({ cat "$ctx/Containerfile" "$ctx/mise.toml"; printf '%s' "$RUST_EXTRA_TOOLCHAINS"; } |
-  sha256sum | cut -c1-16)
+inputs=$({
+	cat "$ctx/Containerfile" "$ctx/mise.toml"
+	printf '%s' "$RUST_EXTRA_TOOLCHAINS"
+} |
+	sha256sum | cut -c1-16)
 base=$(sed -n 's/^ARG BASE_IMAGE=//p' "$ctx/Containerfile")
 revision=${GITHUB_SHA:-$(git -C "$root" rev-parse HEAD)}
 
 echo "build: $ref on base $base (inputs $inputs, revision $revision)"
 "$podman" build --format docker \
-  --build-arg "RUST_EXTRA_TOOLCHAINS=$RUST_EXTRA_TOOLCHAINS" \
-  --label "gh-runner-pool.inputs=$inputs" \
-  --label "gh-runner-pool.base=$base" \
-  --label "org.opencontainers.image.source=https://github.com/sjors-agentic/gh-runner-pool-image" \
-  --label "org.opencontainers.image.revision=$revision" \
-  --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-  --label "org.opencontainers.image.description=Self-hosted GitHub Actions runner image for gh-runner-pool" \
-  -t "$ref" "$ctx"
+	--build-arg "RUST_EXTRA_TOOLCHAINS=$RUST_EXTRA_TOOLCHAINS" \
+	--label "gh-runner-pool.inputs=$inputs" \
+	--label "gh-runner-pool.base=$base" \
+	--label "org.opencontainers.image.source=https://github.com/sjors-agentic/gh-runner-pool-image" \
+	--label "org.opencontainers.image.revision=$revision" \
+	--label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+	--label "org.opencontainers.image.description=Self-hosted GitHub Actions runner image for gh-runner-pool" \
+	-t "$ref" "$ctx"
