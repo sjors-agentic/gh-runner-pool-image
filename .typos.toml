@@ -1,0 +1,3 @@
+[default.extend-words]
+# FPR is "fingerprint" in GIT_PPA_SIGNER_FPR, not a typo of "for"
+FPR = "FPR"
