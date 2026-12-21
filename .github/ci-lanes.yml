@@ -5,17 +5,21 @@ lanes:
   security: {}
   supply-chain: {}
   secrets-scan: {}
-  # The image build and smoke test: pull requests that change the image, its scripts or the
-  # build configuration, and every merge group. Other pull requests skip it. The required
-  # gate still runs.
+  # The image build and smoke test: every merge group, and every pull request except one whose
+  # changed paths are all known non-inputs (documentation, licence and linter settings that the
+  # image never reads). An unknown path builds. A rename counts on both sides. The required gate
+  # still runs when the build is skipped.
   build:
     events: [pull_request, merge_group]
     paths:
-      - image/**
-      - scripts/**
-      - .github/workflows/ci.yml
-      - .github/ci-lanes.yml
-      - mise.toml
+      - "**"
+      - "!**/*.md"
+      - "!docs/**"
+      - "!LICENSE"
+      - "!renovate.json"
+      - "!.gitleaksignore"
+      - "!.markdownlint-cli2.jsonc"
+      - "!.typos.toml"
   # main, the weekly schedule and dispatches. ci.yml limits it to main.
   publish:
     events: [push, schedule, workflow_dispatch]

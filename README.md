@@ -135,11 +135,11 @@ The build also sets these labels:
 | `security` | the same | actionlint, the SHA-pin check and `trivy config` on the Containerfile |
 | `supply-chain` | the same | osv-scanner and zizmor |
 | `secrets-scan` | the same | gitleaks |
-| `build` | merge groups, and pull requests that change `image/`, `scripts/`, `mise.toml`, `ci.yml` or `ci-lanes.yml` | build and smoke test. No push and no write permission. The merge queue, and a pull request that changes `scripts/scan.sh` or `mise.toml`, also run the Trivy scan and the SBOM |
+| `build` | merge groups, and every pull request except one whose changed files are all known non-inputs (`*.md`, `docs/`, `LICENSE`, `renovate.json`, `.gitleaksignore`, `.markdownlint-cli2.jsonc`, `.typos.toml`); any other path builds | build and smoke test. No push and no write permission. The merge queue, and a pull request that changes `scripts/scan.sh`, `mise.toml` or `ci.yml`, also run the Trivy scan and the SBOM |
 | `publish` | a push to `main`, the Monday schedule and a dispatch on `main` | the steps of `build` with the scan, then a push to GHCR and the build provenance attestation |
 | `ci-gate` | every event | passes when every selected job passed and every other job was skipped. It fails on a draft. The one required check is `ci-gate / verdict` |
 
-A pull request that touches none of those paths, such as a docs or Renovate settings change, skips `build` and passes the gate on the source checks.
+A pull request that changes only those known non-inputs, such as a docs change, skips `build` and passes the gate on the source checks.
 
 Only `publish` has `packages: write`, `id-token: write` and `attestations: write`.
 

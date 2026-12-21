@@ -1,9 +1,9 @@
 # Managed CI: do not edit job logic here. Change parameters, or the shared workflows in sjors-agentic/ci-workflows.
 #
 # Checks the repository and builds the pool runner image (image/) on a GitHub-hosted runner.
-# Pull requests and merge groups lint and scan the source. A pull request that changes the image,
-# its scripts or the build configuration, and every merge group, also build and smoke-test the
-# image, with no push and no write grants. The merge queue, and a pull request that changes the
+# Pull requests and merge groups lint and scan the source. Every merge group, and every pull
+# request except one that changes only known non-inputs (documentation and linter settings), also
+# build and smoke-test the image, with no push and no write grants. The merge queue, and a pull request that changes the
 # scanner, the Trivy pin or this workflow, also scan the built image. A push to main, the weekly schedule and a dispatch on main
 # build, scan and publish the image to GHCR and attest the build provenance. The image stays on
 # hosted runners: the pool runs this image, so it cannot build it, and the publish needs Docker
@@ -37,8 +37,8 @@ env:
   LAYER_CACHE: ghcr.io/sjors-agentic/gh-runner-pool-image-cache
 
 jobs:
-  # One boolean per gated job, from .github/ci-lanes.yml: build runs on pull requests that change
-  # the image or the build configuration and on every merge group, publish on main, the schedule
+  # One boolean per gated job, from .github/ci-lanes.yml: build runs on every merge group and on
+  # every pull request that changes a path not listed there as a known non-input, publish on main, the schedule
   # and dispatches. plan has no ref filter, so the plan below stops a dispatch on another ref from
   # publishing or failing the gate. `scan` says whether the build job also scans the built image.
   changes:
