@@ -5,12 +5,14 @@
 # The user flags are those of the host's bin/ghr-run: keep-id maps the job user,
 # runner (uid 1001, gid 1001), to the user that runs podman.
 set -euo pipefail
-[[ $# == 1 ]] || { echo "usage: $0 <image-ref>" >&2; exit 2; }
+[[ $# == 1 ]] || {
+	echo "usage: $0 <image-ref>" >&2; exit 2
+}
 podman=${PODMAN:-podman}
 
 # shellcheck disable=SC2016 # expands in the container
 "$podman" run --rm --pull=never --userns=keep-id:uid=1001,gid=1001 --user runner \
-  --entrypoint bash "$1" -c '
+	--entrypoint bash "$1" -c '
     . /etc/profile.d/gh-runner-pool.sh
     set -euo pipefail
     # Runs one check and prints its output; set -e stops at the first failure.
