@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # scripts/scan.sh <image-ref> <out-dir>: scan the image with Trivy and write an SBOM.
+# scripts/scan.sh --fetch-db: only download the Trivy vulnerability and Java databases, so a
+# later scan reads them from the cache. CI runs it while the image builds.
 #
 # Writes to <out-dir>:
 #   trivy.json            the full Trivy report, every package included
@@ -9,8 +11,26 @@
 # The scan reports and never fails the build: the base image always carries
 # findings without a fix, and a weekly build must still publish.
 set -euo pipefail
+if [[ ${1:-} == --fetch-db && $# == 1 ]]; then
+	# A bare `wait` returns zero whatever the children did, so wait on each PID: a failed
+	# download fails the script, and a later scan never runs on a half-fetched cache.
+	trivy image --download-db-only &
+	db_pid=$!
+	trivy image --download-java-db-only &
+	java_db_pid=$!
+	status=0
+	wait "$db_pid" || {
+		echo "scan: the Trivy vulnerability database download failed" >&2
+		status=1
+	}
+	wait "$java_db_pid" || {
+		echo "scan: the Trivy Java database download failed" >&2
+		status=1
+	}
+	exit "$status"
+fi
 [[ $# == 2 ]] || {
-	echo "usage: $0 <image-ref> <out-dir>" >&2; exit 2
+	echo "usage: $0 <image-ref> <out-dir> | --fetch-db" >&2; exit 2
 }
 image=$1
 out=$2

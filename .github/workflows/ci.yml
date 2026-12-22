@@ -150,8 +150,9 @@ jobs:
   # Local: the image build needs podman and a Containerfile; no shared block builds a container.
   # Pull requests and merge groups: build and smoke-test, no push and no write grants. The scan
   # (Trivy, the archive export and the report upload) runs in the merge queue and on a pull
-  # request that changes the scanner, the Trivy pin or this workflow. A pull request reads the
-  # layer cache that main writes.
+  # request that changes the scanner, the Trivy pin or this workflow. The Trivy databases download
+  # while the image builds (a failed download fails the job), and the scan runs beside the smoke test (scripts/verify.sh). A pull request
+  # reads the layer cache that main writes; the merge queue builds cold.
   build:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.lanes).build }}
@@ -183,12 +184,22 @@ jobs:
           mkdir -p "$(dirname "$auth")"
           echo "REGISTRY_AUTH_FILE=$auth" >> "$GITHUB_ENV"
           podman login --authfile "$auth" ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN" || true
-      - run: scripts/build.sh "$IMAGE"
+      - name: Build the image
         env:
           LAYER_CACHE_FROM: ${{ github.event_name == 'pull_request' && env.LAYER_CACHE || '' }}
-      - run: scripts/smoke-test.sh "$IMAGE"
-      - run: scripts/scan.sh "$IMAGE" scan
-        if: ${{ env.SCAN == 'true' }}
+        run: |
+          if [[ $SCAN == true ]]; then
+            scripts/scan.sh --fetch-db &
+            fetch=$!
+          fi
+          scripts/build.sh "$IMAGE"
+          if [[ -n ${fetch:-} ]]; then
+            wait "$fetch"
+          fi
+      - name: Smoke test, and scan when the plan says so
+        env:
+          SCAN_DIR: ${{ env.SCAN == 'true' && 'scan' || '' }}
+        run: scripts/verify.sh "$IMAGE" ${SCAN_DIR:+"$SCAN_DIR"}
       - run: podman image inspect --format 'size={{.Size}}' "$IMAGE"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && env.SCAN == 'true' }}

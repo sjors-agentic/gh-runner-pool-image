@@ -9,7 +9,13 @@ tasks:
       - task --list
 
   lint:
-    desc: hadolint and shellcheck. actionlint and zizmor run in the shared security and supply-chain workflows.
+    desc: hadolint, shellcheck and the script tests. actionlint and zizmor run in the shared security and supply-chain workflows.
     cmds:
       - hadolint image/Containerfile
       - shellcheck scripts/*.sh
+      - task: test
+
+  test:
+    desc: scan.sh --fetch-db fails when either Trivy database download fails (fake trivy, no network).
+    cmds:
+      - scripts/scan-fetch-db.test.sh
