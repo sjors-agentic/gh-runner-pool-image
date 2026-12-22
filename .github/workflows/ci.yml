@@ -151,7 +151,7 @@ jobs:
   # Pull requests and merge groups: build and smoke-test, no push and no write grants. The scan
   # (Trivy, the archive export and the report upload) runs in the merge queue and on a pull
   # request that changes the scanner, the Trivy pin or this workflow. The Trivy databases download
-  # while the image builds, and the scan runs beside the smoke test (scripts/verify.sh). A pull request
+  # while the image builds (a failed download fails the job), and the scan runs beside the smoke test (scripts/verify.sh). A pull request
   # reads the layer cache that main writes; the merge queue builds cold.
   build:
     needs: changes
@@ -194,7 +194,7 @@ jobs:
           fi
           scripts/build.sh "$IMAGE"
           if [[ -n ${fetch:-} ]]; then
-            wait "$fetch" || echo "the Trivy database download failed; the scan downloads them again"
+            wait "$fetch"
           fi
       - name: Smoke test, and scan when the plan says so
         env:

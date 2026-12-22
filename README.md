@@ -148,7 +148,7 @@ The scripts in `scripts/` hold the steps:
 - `build.sh <ref>` builds `image/` with `podman build --format docker`. The docker format keeps the Containerfile's `SHELL`.
 - `smoke-test.sh <ref>` starts the image with the user flags of the pool hosts. It checks uid and gid 1001, `sudo -n true`, mise, node, cargo, git 2.45 or newer, uv, `google-chrome` with no missing `ldd` libraries, and `setfacl`.
 - `scan.sh <ref> <dir>` writes the Trivy report, an SPDX SBOM and a findings table. The `scan` artifact of a run that scanned holds them: a merge group, a publish run, and a pull request that changes any path that is not a known scan exemption.
-- `verify.sh <ref> [<dir>]` runs the smoke test and, with a directory, the scan at the same time, and fails when either fails. `scan.sh --fetch-db` downloads the Trivy databases only; the `build` job runs it while the image builds.
+- `verify.sh <ref> [<dir>]` runs the smoke test and, with a directory, the scan at the same time, and fails when either fails. `scan.sh --fetch-db` downloads the Trivy databases only, and fails when either download fails; the `build` job runs it while the image builds and fails the step with it. `task test` checks that with a fake `trivy`.
 - `publish.sh <ref> <repository>` pushes the tags and prints the digest.
 
 ### Layer cache
