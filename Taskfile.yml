@@ -1,15 +1,16 @@
 # Recipes for this repository's checks. CI calls `task lint` through the shared lint workflow.
-# setup, lint-changed, check, test-heavy and ci come from sjors-agentic/ci-workflows at an exact
-# release tag, which Renovate bumps (ci-workflows docs/taskfiles.md).
+# setup, lint-changed and test-heavy come from sjors-agentic/ci-workflows at an exact release tag,
+# which Renovate bumps (ci-workflows docs/taskfiles.md). There is no LANGS, so the shared check and ci
+# (which fail without it) are excluded; ci is defined below.
 # https://taskfile.dev
 version: '3.55'
 
 includes:
   ci:
-    taskfile: https://github.com/sjors-agentic/ci-workflows.git//taskfiles/ci.yml?ref=v3.4.0
+    taskfile: https://github.com/sjors-agentic/ci-workflows.git//taskfiles/ci.yml?ref=v3.5.0
     flatten: true
     # lint and test run this repository's own hadolint, shellcheck and script test.
-    excludes: [lint, test]
+    excludes: [lint, check, test, ci]
 
 tasks:
   default:
@@ -28,3 +29,8 @@ tasks:
     desc: scan.sh --fetch-db fails when either Trivy database download fails (fake trivy, no network).
     cmds:
       - scripts/scan-fetch-db.test.sh
+
+  ci:
+    desc: What CI runs through the shared lint workflow - hadolint, shellcheck and the script test.
+    cmds:
+      - task: lint
