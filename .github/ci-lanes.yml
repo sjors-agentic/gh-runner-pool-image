@@ -2,9 +2,7 @@
 # .github/workflows/ci.yml.
 lanes:
   lint: {}
-  security: {}
-  supply-chain: {}
-  secrets-scan: {}
+  static-checks: {}
   # The image build and smoke test: every merge group, and every pull request except one whose
   # changed paths are all known non-inputs (documentation, licence and linter settings that the
   # image never reads). An unknown path builds. A rename counts on both sides. The required gate

@@ -56,7 +56,7 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
       - id: plan
-        uses: sjors-agentic/ci-workflows/actions/plan@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
+        uses: sjors-agentic/ci-workflows/actions/plan@544f376abd2b5c105f52408287f6cd5b649e809c # v3.7.0
         with:
           contracts: none
       - id: gate
@@ -100,53 +100,40 @@ jobs:
           echo "lanes=$lanes" >> "$GITHUB_OUTPUT"
           echo "scan=$scan" >> "$GITHUB_OUTPUT"
 
-  # hadolint and shellcheck, through `task lint`. actionlint runs in `security` and zizmor in
-  # `supply-chain`.
+  # hadolint and shellcheck, through `task lint`. actionlint runs in `static-checks` (its security part) and zizmor in
+  # its supply-chain part.
   lint:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.lanes).lint }}
     permissions:
       contents: read
-    uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/lint.yml@544f376abd2b5c105f52408287f6cd5b649e809c # v3.7.0
     with:
       task: lint
       task-required: true
+      hygiene: all
       install-args: aqua:hadolint/hadolint aqua:koalaman/shellcheck
       timeout-minutes: 10
 
-  security:
+  # supply-chain, security (actionlint, pins, trivy config, Scorecard) and secrets-scan are the three parts of
+  # one job, with the inputs each of the three jobs had.
+  static-checks:
     needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.lanes).security }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.lanes)['static-checks'] }}
     permissions:
       contents: read
       actions: read
-    uses: sjors-agentic/ci-workflows/.github/workflows/security.yml@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@544f376abd2b5c105f52408287f6cd5b649e809c # v3.7.0
     with:
-      sarif: false
-
-  supply-chain:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.lanes)['supply-chain'] }}
-    permissions:
-      contents: read
-    uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
-    with:
-      sarif: false
+      security-sarif: false
+      supply-chain-sarif: false
       # The old lint job failed on any zizmor finding, on every run.
-      mode: full
-      severity: low
+      supply-chain-mode: full
+      supply-chain-severity: low
       # The repository's dependency graph is off (its SBOM API returns 404), so the review
       # action gets a 403. Turn the graph on in the repository settings, then remove this line.
-      dependency-review: "off"
-
-  secrets-scan:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && github.event.pull_request.draft != true && fromJSON(needs.changes.outputs.lanes)['secrets-scan'] }}
-    permissions:
-      contents: read
-    uses: sjors-agentic/ci-workflows/.github/workflows/secrets-scan.yml@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
-    with:
-      sarif: false
+      supply-chain-dependency-review: "off"
+      secrets-scan-sarif: false
 
   # Local: the image build needs podman and a Containerfile; no shared block builds a container.
   # Pull requests and merge groups: build and smoke-test, no push and no write grants. The scan
@@ -270,9 +257,9 @@ jobs:
   # The one required check. It fails on a draft, and unless every selected job passed.
   ci-gate:
     if: ${{ always() }}
-    needs: [changes, lint, security, supply-chain, secrets-scan, build, publish]
+    needs: [changes, lint, static-checks, build, publish]
     permissions: {}
-    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@e8f08c94d8e81f04adef68b00203fc6ef20312a6 # v3.5.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@544f376abd2b5c105f52408287f6cd5b649e809c # v3.7.0
     with:
       needs: ${{ toJSON(needs) }}
       plan: ${{ needs.changes.outputs.lanes }}
